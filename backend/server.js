@@ -1,0 +1,16 @@
+import express from 'express';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdirSync} from 'node:fs';
+import {resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {initialState} from './app.js';
+import {createExpressApp} from './routes.js';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const dbPath=process.env.DB_PATH||resolve(root,'data/clientflow.sqlite');mkdirSync(dirname(dbPath),{recursive:true});
+const db=new DatabaseSync(dbPath);db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY, version INTEGER NOT NULL, data TEXT NOT NULL)');
+if(!db.prepare('SELECT id FROM app_state WHERE id=1').get())db.prepare('INSERT INTO app_state VALUES(1,0,?)').run(JSON.stringify(await initialState()));
+const store={read:async()=>{const r=db.prepare('SELECT version,data FROM app_state WHERE id=1').get();return {version:r.version,data:JSON.parse(r.data)};},write:async(data,version)=>db.prepare('UPDATE app_state SET data=?,version=version+1 WHERE id=1 AND version=?').run(JSON.stringify(data),version).changes===1};
+const app = createExpressApp(store, req => process.env.PUBLIC_ORIGIN || `${req.protocol}://${req.get('host')}`);
+app.use(express.static(resolve(root,'public'),{setHeaders:r=>r.setHeader('X-Content-Type-Options','nosniff')}));
+app.use((req,res)=>res.sendFile(resolve(root,'public/index.html')));
+const index=process.argv.indexOf('--port');const port=Number(index>=0?process.argv[index+1]:process.env.PORT||3100);app.listen(port,process.env.HOST||'127.0.0.1',()=>console.log(`ClientFlow Express running on port ${port}`));
